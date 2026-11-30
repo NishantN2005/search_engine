@@ -118,7 +118,7 @@ def main():
 
     print("Loading index ...")
     SearchHandler.engine = SearchEngine(args.index)
-    print(f"Loaded {SearchHandler.engine.num_docs:,} docs, {len(SearchHandler.engine.offsets):,} terms")
+    print(f"Loaded {SearchHandler.engine.num_docs:,} docs, {SearchHandler.engine.num_terms:,} terms")
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), SearchHandler)
     url = f"http://localhost:{args.port}/"

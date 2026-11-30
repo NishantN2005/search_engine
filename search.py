@@ -1,4 +1,5 @@
 import argparse
+import bisect
 import heapq
 import math
 import os
@@ -8,6 +9,9 @@ from tokenizer import stem, tokenize, words
 
 DEFAULT_INDEX_DIR = "index_data"
 DEFAULT_TOP_K = 5
+# Only every OFFSET_SAMPLE-th term of term_offsets.txt is kept in memory; any other
+# term is found by jumping to the nearest sampled term and scanning <= 64 lines.
+OFFSET_SAMPLE = 64
 
 # BM25 ranking (replaces raw tf-idf so long pages don't win just by being long)
 BM25_K1 = 1.2           # how quickly extra occurrences of a word stop adding score
@@ -37,27 +41,55 @@ MS2_QUERIES = [
 
 class SearchEngine:
     def __init__(self, index_dir=DEFAULT_INDEX_DIR):
-        self.offsets = self._load_offsets(os.path.join(index_dir, "term_offsets.txt"))
+        self.offsets_file = open(os.path.join(index_dir, "term_offsets.txt"), "rb")
+        self.sample_terms, self.sample_positions, self.num_terms = self._load_offset_samples()
         self.urls, self.doc_lengths = self._load_docs(os.path.join(index_dir, "docs.txt"))
         self.num_docs = len(self.urls)
         self.avg_doc_length = sum(self.doc_lengths) / max(1, self.num_docs)
         # Precomputed per page (once, at startup) so scoring a query is just lookups:
-        # the BM25 length factor, and the set of stemmed words in the page's URL.
+        # the BM25 length factor, and the stemmed words in the page's URL. The URL
+        # words are kept as one string per page, e.g. "|https|www|ic|uci|edu|faculti|",
+        # which uses ~7x less memory than a set of strings per page (~6 MB vs ~43 MB).
         self.length_norm = [BM25_K1 * (1 - BM25_B + BM25_B * n / self.avg_doc_length)
                             for n in self.doc_lengths]
-        self.url_terms = [frozenset(tokenize(url)) for url in self.urls]
+        self.url_terms = ["|" + "|".join(set(tokenize(url))) + "|" for url in self.urls]
         self.index_file = open(os.path.join(index_dir, "index.txt"), "rb")
         self.last_notes = []  # messages about the last query (spelling fix, partial matches)
 
-    @staticmethod
-    def _load_offsets(path):
-        #maps each item to the position in index file
-        offsets = {}
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                term, off = line.rstrip("\n").split("\t")
-                offsets[term] = int(off)
-        return offsets
+    def _load_offset_samples(self):
+        #Two-level term lookup (keeps memory small):
+        #  term_offsets.txt has one "term<TAB>offset in index.txt" line per term, sorted
+        #  by term. Loading all 1.1M terms into a dict would take ~150 MB, so we keep only
+        #  every OFFSET_SAMPLE-th term and where its line starts in term_offsets.txt.
+        #  Terms are stored as UTF-8 bytes: byte order = the sort order of the file.
+        sample_terms, sample_positions = [], []
+        position = 0
+        count = 0
+        for line in self.offsets_file:
+            if count % OFFSET_SAMPLE == 0:
+                sample_terms.append(line[:line.index(b"\t")])
+                sample_positions.append(position)
+            position += len(line)
+            count += 1
+        return sample_terms, sample_positions, count
+
+    def _find_offset(self, term):
+        #byte offset of term's line in index.txt, or None if the term isn't indexed
+        key = term.encode("utf-8")
+        block = bisect.bisect_right(self.sample_terms, key) - 1   # last sample <= term
+        if block < 0:
+            return None
+        self.offsets_file.seek(self.sample_positions[block])
+        for _ in range(OFFSET_SAMPLE):
+            line = self.offsets_file.readline()
+            if not line:
+                return None
+            line_term, offset = line.rstrip(b"\n").split(b"\t")
+            if line_term == key:
+                return int(offset)
+            if line_term > key:   # sorted, so we've gone past where it would be
+                return None
+        return None
 
     @staticmethod
     def _load_docs(path):
@@ -72,10 +104,11 @@ class SearchEngine:
 
     def close(self):
         self.index_file.close()
+        self.offsets_file.close()
 
     def get_df(self, term):
         #reads only the "term<TAB>df<TAB>" header of a term's line, not its postings
-        offset = self.offsets.get(term)
+        offset = self._find_offset(term)
         if offset is None:
             return 0
         self.index_file.seek(offset)
@@ -84,7 +117,7 @@ class SearchEngine:
 
     def get_postings(self, term):
         #reads a term's postings as {doc_id: (term_freq, important_freq, title_freq)}
-        offset = self.offsets.get(term)
+        offset = self._find_offset(term)
         if offset is None:
             return {}
         self.index_file.seek(offset)
@@ -130,7 +163,7 @@ class SearchEngine:
             best, best_df = None, max(dfs[term], 1) * TYPO_MIN_GAIN - 1
             for candidate in self._spelling_candidates(word):
                 candidate_term = stem(candidate)
-                if candidate_term == term or candidate_term not in self.offsets:
+                if candidate_term == term or self._find_offset(candidate_term) is None:
                     continue
                 df = self.get_df(candidate_term)
                 if df > best_df:
@@ -149,12 +182,13 @@ class SearchEngine:
             # URL bonus is added outside the length normalization, so a tiny page
             # doesn't get a bigger URL boost than a normal page from the same site.
             url_bonus = URL_WEIGHT * idf
+            url_needle = "|" + term + "|"   # matches a whole URL word, not part of one
             for doc_id in doc_ids:
                 entry = postings.get(doc_id)
                 if entry is None:
                     continue
                 score = self._bm25(doc_id, *entry, idf)
-                if term in self.url_terms[doc_id]:
+                if url_needle in self.url_terms[doc_id]:
                     score += url_bonus
                 scores[doc_id] = scores.get(doc_id, 0) + score
                 matched[doc_id] = matched.get(doc_id, 0) + 1
@@ -242,7 +276,7 @@ def main():
     args = ap.parse_args()
 
     engine = SearchEngine(args.index)
-    print(f"Loaded {engine.num_docs:,} docs, {len(engine.offsets):,} terms")
+    print(f"Loaded {engine.num_docs:,} docs, {engine.num_terms:,} terms")
     try:
         if args.report:
             run_report(engine, args.top)

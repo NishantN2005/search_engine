@@ -11,8 +11,15 @@ warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 IMPORTANT_TAGS = ["title", "h1", "h2", "h3", "b", "strong"]
 NON_VISIBLE_TAGS = ["script", "style", "noscript", "template"]
 
+# Only the first MAX_PAGE_CHARS characters of a page are parsed and indexed.
+# A few "pages" in the corpus are multi-megabyte data dumps or logs; parsing one
+# of those whole takes hundreds of MB of memory, while the first million
+# characters (~150,000 words) are more than enough to index what a page is about.
+MAX_PAGE_CHARS = 1_000_000
+
 def parse_page(html: str) -> tuple[list[str], list[str], list[str]]:
     """Return (all_tokens, important_tokens, title_tokens) for a page's raw content."""
+    html = html[:MAX_PAGE_CHARS]
     try:
         soup = BeautifulSoup(html, "lxml")
     except Exception:
