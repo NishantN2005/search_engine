@@ -47,7 +47,7 @@ QUERIES THAT PERFORMED WELL ON THE BASELINE (1-10)
 
 10. wifi
    Started well on precision, though it missed pages that wrote "Wi-Fi"
-   because the tokenizer splits on hyphens into "wi" and "fi".
+   because the tokenizer split on hyphens into "wi" and "fi".
 
 
 QUERIES THAT STARTED BY DOING POORLY (11-20)
@@ -80,92 +80,8 @@ QUERIES THAT STARTED BY DOING POORLY (11-20)
 
 15. the
    Poor efficiency and poor ranking. Scored and sorted tens of thousands
-   of matches just to return 10 arbitrary WebDAV draft pages. A lone
-   stop word carries almost no ranking signal, and there was no early
-   termination.
+   of matches just to return 10 arbitrary pages. A lone stop word
+   carries almost no ranking signal.
 
 16. machine lerning
    Poor recall. With strict AND matching and no spell correction, the
-   typo matched only a single word-list file (~kay/wordlist.txt) and
-   missed all "machine learning" pages.
-
-17. cristina lopes software engineering research projects ubiquitous computing
-   Poor ranking and poor recall. Strict AND dropped relevant pages
-   missing any single word (including her informatics.uci.edu profile),
-   leaving only long multi-topic pages like news notes to match all 8
-   terms.
-
-18. ics
-   Poor ranking. Because "ics" (stemmed to "ic") appears in roughly a
-   third of the corpus, its idf was very low and scores clustered tightly
-   together. Since it also appears in titles across many course pages,
-   the flat important-tag bonus could not surface the ICS home page.
-
-19. computer science
-   Poor ranking. Both words appear in site-wide navigation menus, so
-   long bibliographies and duplicated CML listing pages outranked CS
-   department and faculty pages without length normalization or phrase
-   scoring.
-
-20. c++ programming
-   Poor ranking. The tokenizer stripped non-alphanumeric characters,
-   turning "c++" into "c", which matched thousands of unrelated pages
-   (initials, grades, Section C) and buried C++ course pages.
-
-
-WHAT WE DID TO IMPROVE THEM
----------------------------
-
-1. Exact and near-duplicate detection (indexer.py)
-   Targeted queries: 1, 4, 8, 9, 11, 12, 13, 14, 17, 19.
-   During indexing, we now skip pages that fail any of three checks:
-     - Same URL (ignoring #fragment) already seen.
-     - Exact duplicate: matching MD5 checksum of the token sequence
-       (catches identical pages at different URLs, like /faculty/ vs
-       /faculty/index.php or view_news vs view_news.php).
-     - Near duplicate: 64-bit SimHash fingerprint (for pages with at
-       least 50 tokens) differing by <= 3 bits from an existing page.
-       Each distinct word votes once (binary weights) rather than by
-       term frequency, so stop words do not dominate the hash and cause
-       unrelated English pages to collide.
-   This cleared duplicate slots from the top 10 and shrank postings
-   lists across the board, speeding up every query.
-
-2. BM25 ranking with document length normalization (search.py)
-   Targeted queries: 11, 12, 14, 17, 19, 20 (and 3).
-   We replaced raw tf-idf with BM25 (k1 = 1.2, b = 0.75) using page
-   lengths stored in docs.txt. Term-frequency saturation prevents pages
-   that repeat a term dozens of times from dominating, and length
-   normalization stops long listing, bibliography, and news-archive
-   pages from beating focused topic and program pages. Important-tag
-   occurrences (title, h1-h3, b, strong) are folded into term frequency
-   as extra weight (tf' = tf + 2 * important_tf) instead of a flat +2
-   bonus.
-
-3. Skipping high-frequency words when specific terms exist (search.py)
-   Targeted queries: 9, 14, 15.
-   Without removing stop words from the index, search.py now reads only
-   each term's document frequency from the start of its line in
-   index.txt before loading postings. Any term appearing in more than
-   35% of the corpus is skipped (not loaded, required, or scored) as
-   long as the query also has at least one more specific term. Queries
-   made up solely of common words (like "the") still use all terms so
-   they continue to return results. We also sped up postings parsing
-   (single-pass str.split + map(int)), intersected from the shortest
-   list first, and used heapq.nlargest for top-k selection.
-
-4. Spelling correction and partial-match fallback (search.py)
-   Targeted queries: 16, 17.
-   If strict AND returns fewer than k results, the engine checks rare
-   query words (>= 4 letters, appearing in <= 5 pages) against 1-edit
-   neighbors (delete, swap, replace, insert), stems each candidate, and
-   substitutes a word if it is at least 20x more common (notifying the
-   user). If fewer than k results still remain, it falls back to
-   partial matches, ranking pages by number of matched query terms first
-   and BM25 score second so full matches always stay on top.
-
-Remaining gaps noted for the next step (requiring an index rebuild):
-weighting <title> matches separately from <b> tags, indexing URL tokens
-(to help queries 14 and 18 and curb short-page over-boosting from BM25),
-and updating the tokenizer to preserve "c++" and join "wi-fi" (queries
-10 and 20).
