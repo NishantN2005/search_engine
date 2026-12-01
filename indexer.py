@@ -11,49 +11,31 @@ from urllib.parse import urldefrag
 
 from html_parser import MAX_PAGE_CHARS, parse_page
 
-# Memory limits. The in-memory index is written to a partial index file on disk
-# whenever EITHER limit is reached, so memory use doesn't depend on page sizes.
-DEFAULT_BATCH_SIZE = 10_000      # at most this many documents per partial index
-DEFAULT_MAX_POSTINGS = 100_000   # at most this many postings held in memory
-LARGE_FILE_BYTES = 4_000_000     # bigger JSON files are read only partially (see read_page)
-SIMHASH_MAX_DIST = 3         # fingerprints differing in <= 3 of 64 bits are near-duplicates
-SIMHASH_MIN_TOKENS = 50      # simhash is unreliable on very short pages
+DEFAULT_BATCH_SIZE = 10_000      
+DEFAULT_MAX_POSTINGS = 100_000   
+LARGE_FILE_BYTES = 4_000_000     
+SIMHASH_MAX_DIST = 3             
+SIMHASH_MIN_TOKENS = 50          
 
-
-# Duplicate detection
-#
-# Memory note: the duplicate checks must remember every page seen so far (55,000+),
-# so they store 64-bit numbers instead of strings: a hash instead of each URL and
-# checksum, and the doc_id instead of the original page's URL. Two different
-# strings get the same 64-bit hash with probability ~1 in 10^10 for this many
-# pages, so this changes no decisions while using about half the memory.
-
+#Turn any text into a 64-bit number 
 def hash64(text):
-    """First 64 bits of the MD5 of a string, as an int."""
     return int.from_bytes(hashlib.md5(text.encode("utf-8")).digest()[:8], "big")
 
 
+#One hash for the whole page's tokens-identical pages get identical checksums
 def page_checksum(tokens):
-    """Checksum of the page's words (64-bit MD5). Same words = same checksum."""
     return hash64(" ".join(tokens))
 
-
 def word_hash(word):
-    """Turn a word into a 64-bit number (same word = same number)."""
     word_bytes = word.encode("utf-8")
     digest = hashlib.md5(word_bytes).digest()
     first_8_bytes = digest[:8]   # 8 bytes = 64 bits
     return int.from_bytes(first_8_bytes, "big")
 
 
+#Build a 64-bit fingerprint where similar pages end up with similar bits. Every word votes on each bit
 def simhash(tf):
-    """64-bit fingerprint. Similar pages get similar fingerprints."""
     votes = [0] * 64
-
-    # Each distinct word votes once on every bit: + if its bit is 1, - if it is 0.
-    # Votes are NOT weighted by term frequency: we keep stop words, so with tf
-    # weights "the"/"of"/"and" decide every bit and unrelated long pages end up
-    # with nearly identical fingerprints (false near-duplicates).
     for word in tf:
         h = word_hash(word)
         for i in range(64):
@@ -62,60 +44,41 @@ def simhash(tf):
                 votes[i] += 1
             else:
                 votes[i] -= 1
-
-    # Bits with more + votes become 1.
     fingerprint = 0
     for i in range(64):
         if votes[i] > 0:
             fingerprint = fingerprint | (1 << i)
     return fingerprint
 
-
+#Count how many bits two fingerprints disagree on (fewer = more similar pages).
 def bits_different(fp1, fp2):
-    """How many of the 64 bits differ between two fingerprints."""
     differing = fp1 ^ fp2   # 1 where bits differ
     return differing.bit_count()
 
-
+#Compare a new page's fingerprint against every page we've kept so far
 def find_near_duplicate(fp, fingerprints, fingerprint_doc_ids):
-    """doc_id of a kept page whose fingerprint is within 3 bits of fp, or None.
-
-    fingerprints[i] is the SimHash of kept page fingerprint_doc_ids[i]; both are
-    compact arrays of numbers. Pages are checked in the order they were kept."""
     for i, other_fp in enumerate(fingerprints):
         if bits_different(fp, other_fp) <= SIMHASH_MAX_DIST:
             return fingerprint_doc_ids[i]
     return None
 
-
-
-# Corpus traversal
+#Decode a JSON string that got cut off mid-way
 def _decode_json_string_prefix(raw):
-    """Decode the start of a JSON string whose end was cut off (may end mid-escape)."""
-    for cut in range(0, 7):   # an escape like \u00e9 is at most 6 characters long
+    for cut in range(0, 7):
         try:
             return json.loads('"' + raw[:len(raw) - cut] + '"')
         except json.JSONDecodeError:
             continue
     return ""
 
-
+# Read one page's url and content. Normal files are parsed as JSON
 def read_page(path):
-    """Return (url, content) of one JSON page file.
-
-    A few files in the corpus are huge data dumps (up to ~90 MB). Loading them
-    whole would use hundreds of MB of memory, so for files over LARGE_FILE_BYTES
-    we read only the beginning: every file starts with {"url": "...", "content": "...,
-    so the URL and the first MAX_PAGE_CHARS characters of the content can be
-    decoded from that prefix. (parse_page() only looks at that much content anyway.)
-    """
     if os.path.getsize(path) <= LARGE_FILE_BYTES:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             page = json.load(f)
         return page.get("url", ""), page.get("content", "") or ""
-
     with open(path, "r", encoding="utf-8", errors="replace") as f:
-        head = f.read(2 * MAX_PAGE_CHARS)   # escapes (\" \n \u...) take extra characters
+        head = f.read(2 * MAX_PAGE_CHARS)  
     decoder = json.JSONDecoder()
     url_key = head.index('"url"')
     url, _ = decoder.raw_decode(head, head.index('"', url_key + len('"url"') + 1))
@@ -125,8 +88,8 @@ def read_page(path):
     return url, content[:MAX_PAGE_CHARS]
 
 
+# Walk every domain folder and hand back (url, content) for each page, in a fixed order.
 def iter_corpus(corpus_dir):
-    """Yield (url, html) for every JSON page, in a deterministic order."""
     for domain in sorted(os.listdir(corpus_dir)):
         domain_dir = os.path.join(corpus_dir, domain)
         if not os.path.isdir(domain_dir):
@@ -137,64 +100,41 @@ def iter_corpus(corpus_dir):
             path = os.path.join(domain_dir, name)
             try:
                 url, content = read_page(path)
-            except (OSError, ValueError) as e:   # ValueError covers JSONDecodeError
+            except (OSError, ValueError) as e:   
                 print(f"  skipping unreadable file {path}: {e}", file=sys.stderr)
                 continue
-            yield urldefrag(url).url, content   # ignore #fragments
+            yield urldefrag(url).url, content   
 
-
-# Partial index I/O
+# Turn a flat list of numbers into "doc,tf,important,title;doc,tf,important,title;..."
 def format_postings(postings):
-    """Flat array [doc_id, tf, imp, title, doc_id, tf, imp, title, ...]
-    -> 'doc_id,tf,imp,title;doc_id,tf,imp,title'
-
-    tf    = occurrences anywhere in the page
-    imp   = occurrences inside title/h1/h2/h3/b/strong
-    title = occurrences inside <title>
-    """
     values = iter(postings)
     return ";".join(f"{d},{tf},{imp},{title}"
                     for d, tf, imp, title in zip(values, values, values, values))
 
-
+#Save the in-memory index to disk, one term per line, sorted so it can be merged later.
 def write_partial(index, path):
-    """Offload an in-memory index to disk, sorted by term."""
     with open(path, "w", encoding="utf-8") as f:
         for term in sorted(index):
             f.write(f"{term}\t{format_postings(index[term])}\n")
 
-
+#Read a partial index back one line at a time 
 def read_partial(path, partial_no):
-    """Stream (term, partial_no, postings_str) from a partial index file."""
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
             term, postings = line.rstrip("\n").split("\t", 1)
             yield term, partial_no, postings
 
 
+#Merge all the sorted partial indexes into one final index, streaming through them
 def merge_partials(partial_paths, index_path, offsets_path):
-    """
-    K-way merge sorted partial indexes into one index file.
-
-    Documents get increasing ids and partials are written in order, so for a
-    given term, concatenating its postings in partial order keeps the final
-    postings list sorted by doc_id. heapq.merge breaks ties on term by partial
-    number, which gives exactly that order.
-
-    Returns the number of unique terms.
-    """
     streams = [read_partial(p, i) for i, p in enumerate(partial_paths)]
     unique_terms = 0
-
-    # Binary mode so f.tell() gives true byte offsets for later seek() calls.
     with open(index_path, "wb") as idx, open(offsets_path, "w", encoding="utf-8") as offs:
-
         def flush(term, chunks):
             postings = ";".join(chunks)
             df = postings.count(";") + 1
             offs.write(f"{term}\t{idx.tell()}\n")
             idx.write(f"{term}\t{df}\t{postings}\n".encode("utf-8"))
-
         current_term, chunks = None, []
         for term, _, postings in heapq.merge(*streams):
             if term != current_term:
@@ -209,28 +149,25 @@ def merge_partials(partial_paths, index_path, offsets_path):
 
     return unique_terms
 
-# Main build
+#empty in-memory index
 def new_index():
-    """term -> postings stored as a flat array of unsigned ints:
-    doc_id, tf, imp_tf, title_tf, doc_id, tf, ... (4 numbers per posting).
-    An array uses ~16 bytes per posting, vs ~100+ bytes for a list of tuples."""
     return defaultdict(lambda: array("I"))
 
-
+#main indexing loop: read pages, skip duplicates, add postings, offload to disk when memory fills up, then merge everything and save stats
 def build_index(corpus_dir, out_dir, batch_size, max_postings=DEFAULT_MAX_POSTINGS):
     start = time.time()
     partial_dir = os.path.join(out_dir, "partials")
     os.makedirs(partial_dir, exist_ok=True)
 
     index = new_index()
-    postings_in_memory = 0     # postings currently held in `index`
-    docs_in_batch = 0          # documents added to `index` since the last offload
-    truncated = 0              # pages longer than MAX_PAGE_CHARS (only the start is indexed)
+    postings_in_memory = 0     
+    docs_in_batch = 0         
+    truncated = 0              
     partial_paths = []
     doc_id = 0
 
+    #Dumping the current in-memory index to a partial file and start a new one.
     def offload():
-        """Write the in-memory index to a partial file on disk, then clear it."""
         nonlocal index, postings_in_memory, docs_in_batch
         path = os.path.join(partial_dir, f"partial_{len(partial_paths):03d}.txt")
         write_partial(index, path)
@@ -242,30 +179,29 @@ def build_index(corpus_dir, out_dir, batch_size, max_postings=DEFAULT_MAX_POSTIN
         postings_in_memory = 0
         docs_in_batch = 0
 
-    seen_urls = set()                  # hash64(url) of every page seen
-    checksums = {}                     # page_checksum -> doc_id of the kept page
-    fingerprints = array("Q")          # SimHash of each kept page (64-bit unsigned)...
-    fingerprint_doc_ids = array("I")   # ...and that page's doc_id
-    dups = Counter()                   # "url" / "exact" / "near" -> pages skipped
-
-    # duplicates.txt lines: "exact|near <TAB> doc_id of the kept original <TAB> skipped URL"
-    # (docs.txt maps that doc_id to the original's URL)
+    #duplicate detection for hashes and fingerprints
+    seen_urls = set()                  
+    checksums = {}                     
+    fingerprints = array("Q")          
+    fingerprint_doc_ids = array("I")   
+    dups = Counter()                   
     with open(os.path.join(out_dir, "docs.txt"), "w", encoding="utf-8") as docs, \
          open(os.path.join(out_dir, "duplicates.txt"), "w", encoding="utf-8") as dup_log:
         for url, html in iter_corpus(corpus_dir):
-            # Duplicates are skipped before getting a doc_id, so ids stay contiguous.
+            #Same URL as a page we already have
             url_key = hash64(url)
             if url_key in seen_urls:
                 dups["url"] += 1
                 continue
             seen_urls.add(url_key)
 
+            #pulling out all the words
             if len(html) >= MAX_PAGE_CHARS:
                 truncated += 1
             all_tokens, important_tokens, title_tokens = parse_page(html)
             tf = Counter(all_tokens)
 
-            # Exact duplicate?
+            #exact duplicate case
             checksum = page_checksum(all_tokens)
             if checksum in checksums:
                 original = checksums[checksum]
@@ -273,7 +209,7 @@ def build_index(corpus_dir, out_dir, batch_size, max_postings=DEFAULT_MAX_POSTIN
                 dup_log.write(f"exact\t{original}\t{url}\n")
                 continue
 
-            # Near duplicate?
+            #near duplicate case
             fp = None
             if len(all_tokens) >= SIMHASH_MIN_TOKENS:
                 fp = simhash(tf)
@@ -283,34 +219,37 @@ def build_index(corpus_dir, out_dir, batch_size, max_postings=DEFAULT_MAX_POSTIN
                     dup_log.write(f"near\t{original}\t{url}\n")
                     continue
 
-            # new page: remember it
+            #new page-remember it for future duplicate checks.
             checksums[checksum] = doc_id
             if fp is not None:
                 fingerprints.append(fp)
                 fingerprint_doc_ids.append(doc_id)
 
+            #Add a posting for each word: doc id, count, important count, title count
             imp = Counter(important_tokens)
             title = Counter(title_tokens)
-
             for term, count in tf.items():
                 index[term].extend((doc_id, count, imp.get(term, 0), title.get(term, 0)))
             postings_in_memory += len(tf)
 
+            #record the page's URL and length 
             docs.write(f"{doc_id}\t{url}\t{len(all_tokens)}\n")
             doc_id += 1
             docs_in_batch += 1
-
             if docs_in_batch >= batch_size or postings_in_memory >= max_postings:
                 offload()
 
+    #Space left in memory at the end becomes the last partial
     if index:
         offload()
 
+    # Combine all the partials into the final index.
     print(f"Merging {len(partial_paths)} partial indexes ...")
     index_path = os.path.join(out_dir, "index.txt")
     offsets_path = os.path.join(out_dir, "term_offsets.txt")
     unique_terms = merge_partials(partial_paths, index_path, offsets_path)
 
+    #Collect the numbers for the report: doc count, unique terms, size on disk
     kb = lambda p: os.path.getsize(p) / 1024
     stats = {
         "num_documents": doc_id,
@@ -334,7 +273,7 @@ def build_index(corpus_dir, out_dir, batch_size, max_postings=DEFAULT_MAX_POSTIN
     print(json.dumps(stats, indent=2))
     return stats
 
-
+# Read the command-line options and run
 def main():
     ap = argparse.ArgumentParser(description="Build the inverted index.")
     ap.add_argument("corpus_dir", help="path to the extracted DEV folder")
@@ -349,6 +288,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-
