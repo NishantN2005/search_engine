@@ -1,87 +1,192 @@
 CS121 Assignment 3 - Milestone 3 Test Queries (TEST.txt)
-=========================================================
+========================================================
 
-These are the 20 test queries we used to evaluate our search engine.
-Queries 1-10 performed well on our Milestone 2 baseline; queries 11-20
-started out doing poorly on ranking quality, response time, or recall.
+We used these 20 queries to evaluate our search engine. Queries 1-10
+worked well on our Milestone 2 baseline, while 11-20 started out doing
+poorly on ranking, speed, or recall.
 
 
-QUERIES THAT PERFORMED WELL ON THE BASELINE (1-10)
---------------------------------------------------
+Queries that worked well on the baseline (1-10)
+-----------------------------------------------
 
 1. cristina lopes
-   Started well: her faculty profile and news items ranked at the top,
-   though a few pages appeared twice due to duplicate URLs.
+   Her faculty profile and news items ranked at the top, though a few
+   pages showed up twice because of duplicate URLs.
 
 2. ACM
-   Started well: returned faculty publication lists full of ACM venues.
+   Pulled up faculty publication lists full of ACM venues, which is
+   about what you want for a broad one-word query.
 
 3. donald bren school
-   Started mostly well: "About the Bren School" and Bren Hall pages
-   ranked near the top, though a 2007 news-notes page took #1 because it
-   repeated the name many times.
+   "About the Bren School" and Bren Hall pages landed near the top,
+   though a 2007 news-notes page took #1 simply by repeating the name
+   over and over.
 
 4. informatics
-   Started well: returned the Informatics people, faculty, and degree
-   pages (with one duplicate).
+   Returned the Informatics people, faculty, and degree pages, with one
+   duplicate.
 
 5. eppstein
-   Started well: returned David Eppstein's home and publication pages.
+   Returned David Eppstein's home and publication pages.
 
 6. ics 31
-   Started well: returned ICS 31 course and lecture pages, aside from
-   one raw dataset text file that happened to contain both tokens.
+   Returned ICS 31 course and lecture pages, aside from a single raw
+   dataset text file that happened to contain both tokens.
 
 7. richard pattis
-   Started well: his home page and faculty profile ranked at the top.
+   His home page and faculty profile ranked right at the top.
 
 8. hackathon
-   Started well: returned hackathon event and news pages, with minor
-   duplication from alternate URLs (e.g., view_news vs view_news.php).
+   Returned hackathon event and news pages, with some duplication from
+   alternate URLs like view_news vs view_news.php.
 
 9. master of software engineering
-   Started well on ranking (MSWE program and admissions pages at the
-   top), though it was noticeably slower than similar queries because
-   loading the postings list for "of" was expensive, and /grad/mswe/
-   appeared twice.
+   Ranking was solid (MSWE program and admissions pages at the top),
+   but the query ran slower than similar ones because loading the
+   postings list for "of" was expensive, and /grad/mswe/ appeared twice.
 
 10. wifi
-   Started well on precision, though it missed pages that wrote "Wi-Fi"
-   because the tokenizer split on hyphens into "wi" and "fi".
+   Good precision, though it missed pages that wrote "Wi-Fi" because
+   our tokenizer split on hyphens into "wi" and "fi".
 
 
-QUERIES THAT STARTED BY DOING POORLY (11-20)
---------------------------------------------
+Queries that started out doing poorly (11-20)
+---------------------------------------------
 
 11. machine learning
-   Poor ranking. Long CML blog category listings (appearing twice each)
-   and long faculty publication lists dominated the top results, pushing
-   actual ML repository and course pages out of the top 5. Unnormalized
-   term counts favored long pages, and duplicates wasted top-10 slots.
+   Long CML blog category listings (appearing twice each) and long
+   faculty publication lists took over the top results, pushing real ML
+   repository and course pages out of the top 5. Unnormalized term
+   counts favored long pages, and duplicates wasted top-10 slots.
 
 12. data science
-   Poor ranking. Same issue as #11: duplicated CML category pages, news
-   notes, and publication lists beat out the Data Science program/degree
-   pages due to no length normalization, duplicates, and no phrase/
-   proximity boost.
+   Same story as #11. Duplicated CML category pages, news notes, and
+   publication lists beat the Data Science program and degree pages
+   because we had no length normalization, no deduplication, and no
+   phrase or proximity boost.
 
 13. graduate admissions
-   Poor ranking. Site maps, navigation-heavy pages, and an ICS 1C
-   homework page outranked the actual ICS graduate admissions page
-   (/grad/admissions/). Our flat +2 important-tag bonus did not
-   separate <title> matches from ordinary <b> tags.
+   Site maps, pages heavy on navigation links, and an ICS 1C homework
+   page outranked the ICS graduate admissions page (/grad/admissions/).
+   Our flat +2 important-tag bonus treated a <b> tag the same as a
+   <title> match.
 
 14. how to apply to the university of california irvine
-   Poor efficiency and poor ranking. It was the slowest query in our
-   test set because loading and parsing huge stop-word postings lists
-   ("of", "the", "to", "how") took roughly half the runtime while adding
+   This was the slowest query in our test set and still missed the
+   mark on ranking. Loading and parsing huge stop-word postings lists
+   ("of", "the", "to", "how") ate roughly half the runtime while adding
    almost nothing to the score. Long pages won on accumulated common
-   words, and no admissions page appeared in the top 10.
+   words, and no admissions page made the top 10.
 
 15. the
-   Poor efficiency and poor ranking. Scored and sorted tens of thousands
-   of matches just to return 10 arbitrary pages. A lone stop word
-   carries almost no ranking signal.
+   The engine scored and sorted tens of thousands of matches just to
+   return 10 arbitrary pages. A lone stop word gives almost no ranking
+   signal.
 
 16. machine lerning
-   Poor recall. With strict AND matching and no spell correction, the
+   With strict AND matching and no spell check, this typo matched a
+   single word list file and missed every "machine learning" page.
+
+17. cristina lopes software engineering research projects ubiquitous computing
+   Strict AND dropped relevant pages missing even one word (including
+   her informatics.uci.edu profile), leaving only long multi-topic pages
+   like news notes to match all 8 terms.
+
+18. ics
+   Because "ics" (stemmed to "ic") appears in roughly a third of the
+   corpus, its idf was very low and top scores clustered tightly
+   together. The ICS home page never stood out.
+
+19. computer science
+   Both words sit in site-wide navigation menus, so long
+   bibliographies and duplicated CML listing pages outranked CS
+   department and faculty pages.
+
+20. c++ programming
+   The tokenizer stripped non-alphanumeric characters and turned "c++"
+   into "c", which matched thousands of unrelated pages (initials,
+   grades, Section C) and buried C++ course pages.
+
+
+What we changed to fix them
+---------------------------
+
+1. Exact and near-duplicate detection (indexer.py)
+   For queries 1, 4, 8, 9, 11, 12, 13, 14, 17, and 19, we added three
+   checks during indexing and skip any page that fails:
+     - Same URL (ignoring #fragment) already seen.
+     - Exact duplicate: matching MD5 checksum of the token sequence,
+       which catches identical pages at different URLs like /faculty/
+       vs /faculty/index.php.
+     - Near duplicate: a 64-bit SimHash fingerprint (for pages with at
+       least 50 tokens) within 3 bits of a kept page. Each distinct
+       word votes once instead of by term frequency, so stop words
+       don't dominate the fingerprint and make unrelated pages look
+       alike.
+   This cleared duplicate slots from the top 10 and shrank postings
+   lists across the board, speeding up every query.
+
+2. BM25 ranking with page length normalization (search.py)
+   For queries 11, 12, 14, 17, and 19 (plus 3), we switched from raw
+   tf-idf to BM25 (k1 = 1.2, b = 0.75) using page lengths stored in
+   docs.txt. It still multiplies idf by a term-frequency factor, but
+   adds saturation so repeating a word dozens of times stops helping,
+   and divides by page length so long listings, bibliographies, and
+   archives don't beat focused pages. Important-tag matches (title,
+   h1-h3, b, strong) count as extra occurrences instead of a flat +2
+   bonus.
+
+3. Skipping very common words when specific terms exist (search.py)
+   To fix slow stop-word queries (9, 14, 15) without dropping stop
+   words from the index, search.py now reads only each term's document
+   frequency from the start of its line in index.txt. If a term appears
+   in more than 35% of pages and the query has at least one more
+   specific term, we skip loading, requiring, and scoring it. Queries
+   made only of common words (like "the") still use all their terms.
+   We also parse postings in one pass, intersect from the shortest list
+   first, and pull the top k with heapq.nlargest instead of sorting
+   every match.
+
+4. Spelling correction and partial-match fallback (search.py)
+   For queries 16 and 17, if strict AND returns fewer than k results,
+   we check rare query words (>= 4 letters, in <= 5 pages) against
+   every word one edit away (delete, swap, replace, insert). If a
+   candidate is at least 20x more common, we swap it in and tell the
+   user. If we still have fewer than k results, we add pages matching
+   only some of the terms, ordered by number of matched terms first and
+   BM25 score second so full matches stay on top.
+
+5. Separate <title> weighting and URL words (html_parser.py,
+   indexer.py, search.py)
+   For queries 1, 4, 13, 14, and 17, each posting now stores how many
+   times the term appears inside <title>. BM25 uses
+   tf' = tf + 2 * important_tf + 3 * title_tf, making a title match
+   worth 6x and a heading or bold match worth 3x. We also tokenize URLs
+   with the same tokenizer and add 0.5 * idf when a query term appears
+   in a page's URL. We add that bonus outside BM25's length
+   normalization because folding it into term frequency boosted tiny
+   pages too much (a short .git log file jumped to #1 for "eppstein").
+   We tried boosting short URLs to favor home pages too, but dropped it
+   after it pushed irrelevant short pages up on other queries.
+
+6. Tokenizer updates for technical terms, hyphens, and Unicode
+   (tokenizer.py)
+   For queries 10 and 20:
+     - Names of 1-2 characters followed by "++" or "#" stay whole. "C++"
+       is indexed as both "c" and "c++", and a query for "c++" searches
+       only "c++".
+     - Hyphenated words of 2-3 alphabetic parts are also indexed joined
+       ("Wi-Fi" -> "wi", "fi", and "wifi"). In a query, a hyphenated
+       word becomes only its joined form, so "wifi" and "wi-fi" find
+       the same pages.
+     - Letters and digits in any language form tokens, so words like
+       "café" and "naïve" stay intact.
+
+
+Still not solved
+----------------
+18. ics - the ICS home page's title doesn't contain "ICS", and "ics" is
+    in most URLs, so neither signal singles it out. Solving this would
+    need anchor text from links pointing to the home page.
+5.  eppstein - two short .git log files from one of his projects now
+    rank just above his home page.
