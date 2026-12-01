@@ -4,17 +4,13 @@ from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning, XMLParsedAsHTMLWar
 
 from tokenizer import tokenize
 
-# Some "pages" are plain text or XML; bs4 warns about them but parses fine.
+#bs4 warnings for plain txt or xml about them but parses fine.
 warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-
 IMPORTANT_TAGS = ["title", "h1", "h2", "h3", "b", "strong"]
 NON_VISIBLE_TAGS = ["script", "style", "noscript", "template"]
 
-# Only the first MAX_PAGE_CHARS characters of a page are parsed and indexed.
-# A few "pages" in the corpus are multi-megabyte data dumps or logs; parsing one
-# of those whole takes hundreds of MB of memory, while the first million
-# characters (~150,000 words) are more than enough to index what a page is about.
+# Only the first 1M characters of a page are parsed and indexed.
 MAX_PAGE_CHARS = 1_000_000
 
 def parse_page(html: str) -> tuple[list[str], list[str], list[str]]:
@@ -32,9 +28,7 @@ def parse_page(html: str) -> tuple[list[str], list[str], list[str]]:
         if tag.find_parent(IMPORTANT_TAGS) is not None:
             continue
         important_tokens.extend(tokenize(tag.get_text(" ")))
-
-    # The <title> is the strongest signal of what a page is about, so it is
-    # also counted on its own (it is still part of important_tokens too).
+    #<title> is the strongest signal of what a page is about, so it is counted on its own
     title = soup.find("title")
     title_tokens = tokenize(title.get_text(" ")) if title is not None else []
 

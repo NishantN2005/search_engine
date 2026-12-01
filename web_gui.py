@@ -46,10 +46,9 @@ PAGE = """<!DOCTYPE html>
 </html>
 """
 
-
 class SearchHandler(BaseHTTPRequestHandler):
-    engine = None                   # set in main()
-    engine_lock = threading.Lock()  # the engine shares one open index file, so one query at a time
+    engine = None                  
+    engine_lock = threading.Lock()  
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -68,7 +67,7 @@ class SearchHandler(BaseHTTPRequestHandler):
         self._send(200, PAGE.format(title=html.escape(title), query=html.escape(query), body=body))
 
     def _results_html(self, query, page):
-        # Ask for enough results to fill this page, then show only this page's slice.
+    #Asking for enough results to fill this page, then show only this page's slice.
         with self.engine_lock:
             t0 = time.perf_counter()
             total, results = self.engine.search(query, page * RESULTS_PER_PAGE)
@@ -106,8 +105,7 @@ class SearchHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, fmt, *args):
-        pass  # keep the console quiet
-
+        pass  
 
 def main():
     ap = argparse.ArgumentParser(description="Web interface for the search engine.")
